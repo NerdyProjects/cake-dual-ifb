@@ -5,8 +5,16 @@ exec &> /var/log/cake-dual-ifb.log
 START=91
 STOP=4
 
-# local interfaces to combine flows from
-ifaces="br-lan br-guest"
+# local interfaces to combine flows from. Use interface names, can also be a vlan interface
+# like br-lan.5.
+lan_ifaces="br-lan br-guest"
+# main wan interface where all packets are passing through
+wan_iface="wan"
+# list of additional interfaces where packets could be passing through (e.g. VPN interface)
+wan_interfaces=""
+
+# cake memlimit for flows, default is 8 MB, you might want to change this for bigger setups
+memlimit="16M"
 
 start() 
 {
@@ -16,14 +24,10 @@ start()
 	ip link set ifb-ul up
 	ip link set ifb-dl up
 
-	for iface in $ifaces; do 
+	for iface in $lan_ifaces; do 
 
 		tc qdisc add dev $iface handle ffff: ingress
 		tc qdisc add dev $iface handle 1: root prio
-
-		# capture $if (ingress) -> wan 
-		# filter on fwmark 1
-		tc filter add dev $iface parent ffff: protocol all handle 1 fw flowid 1:1 action mirred egress redirect dev ifb-ul
 
 		# capture wan -> $iface (egress) and restore DSCPs from conntracks
 		# filter on fwmark 1
@@ -31,8 +35,19 @@ start()
 
 	done 
 
-	tc qdisc add dev wan handle ffff: ingress
-	tc qdisc add dev wan handle 1: root prio
+	tc qdisc add dev $wan_iface handle ffff: ingress
+	tc qdisc add dev $wan_iface handle 1: root prio
+	# capture $if (ingress) -> wan or vpn
+	# filter on fwmark 1
+	tc filter add dev $wan_iface parent 1: protocol all handle 1 fw flowid 1:1 action mirred egress redirect dev ifb-ul
+
+	# setup more egress filters on other wan interfaces to capture packets marked by netfilter in the forward chain
+	for iface in $wan_interfaces; do
+		tc qdisc add dev $iface handle 1: root prio
+		tc filter add dev $iface parent 1: protocol all handle 1 fw flowid 1:1 action mirred egress redirect dev ifb-ul
+	done
+
+	
 
 	# capture OpenWrt -> wan (egress)
 	# filter by fwmark 2 (use nftables to skip over WireGuard traffic with fwmark 3 and apply fwmark 2 to the remainder)
@@ -44,8 +59,8 @@ start()
 	tc filter add dev wan parent ffff: prio 2 protocol all handle 256/256 fw flowid 1:1 action ctinfo dscp 63 128 action mirred egress redirect dev ifb-dl
 
 	# apply CAKE on the IFBs
-	tc qdisc add dev ifb-ul root cake bandwidth 30Mbit diffserv4 dual-srchost nonat wash no-ack-filter noatm overhead 92
-	tc qdisc add dev ifb-dl root cake bandwidth 25Mbit diffserv4 dual-dsthost nonat nowash ingress no-ack-filter noatm overhead 92
+	tc qdisc add dev ifb-ul root cake bandwidth 30Mbit diffserv4 dual-srchost nonat wash no-ack-filter noatm overhead 92 memlimit $memlimit
+	tc qdisc add dev ifb-dl root cake bandwidth 25Mbit diffserv4 dual-dsthost nonat nowash ingress no-ack-filter noatm overhead 92 memlimit $memlimit
 }
 
 stop() 
@@ -57,14 +72,18 @@ stop()
 
 	done
 
-	tc qdisc del dev wan ingress
-	tc qdisc del dev wan root
+	tc qdisc del dev $wan_iface ingress
+	tc qdisc del dev $wan_iface root
 
-        tc qdisc del dev ifb-ul root
-        tc qdisc del dev ifb-dl root
-        ip link set ifb-ul down
-        ip link del ifb-ul
-        ip link set ifb-dl down
-        ip link del ifb-dl
+	for iface in $wan_interfaces; do
+		tc qdisc del dev $iface root
+	done
+
+	tc qdisc del dev ifb-ul root
+	tc qdisc del dev ifb-dl root
+	ip link set ifb-ul down
+	ip link del ifb-ul
+	ip link set ifb-dl down
+	ip link del ifb-dl
 } 
 
