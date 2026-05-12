@@ -19,7 +19,9 @@ And create 'ifb-dl' by mirroring:
 - a) appropriately selected egress from br-lan and br-guest; and 
 - b) appropriately selected ingress from wan. 
 
-Appropriate selection is achieved through fwmarks using nftables to isolate and avoid duplication of the relevant flows including unencrytyped WireGuard traffic and OpenWrt->WAN and WAN->OpenWrt traffic, and skip out the LAN-LAN traffic. 
+Appropriate selection is achieved through fwmarks using nftables to isolate and avoid duplication of the relevant flows including unencrytyped WireGuard traffic and OpenWrt->WAN and WAN->OpenWrt traffic, and skip out the LAN-LAN traffic.
+
+For VPN traffic that is flowing from OpenWrt->WAN you need to set fwmark 3. For wireguard devices, there is native support as a wireguard interface configuration (fwmark).
 
 Then apply CAKE on 'ifb-ul' and 'ifb-dl'. 
 
@@ -61,7 +63,6 @@ This script requires at least the following packages:
 - **kmod-sched-cake**
 - **kmod-sched-ctinfo**
 - **kmod-sched-prio**
-- **kmod-nft-bridge**
 
 ## Installation on OpenWrt
 
